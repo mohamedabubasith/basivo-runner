@@ -1,0 +1,187 @@
+name: toon
+# Makes one ~60 s cartoon video part with the basivo-toons plugin and a free OpenCode model, renders it on 20
+# runners, and publishes it as the release toon-<job>. Started by n8n (Telegram bot); tells n8n when done.
+#   mode new  : a new series, part 1, from the idea in `text`
+#   mode edit : change the newest part of job `parent` as `text` says (the result is a new job)
+#   mode next : the next part of job `parent`'s series, same cast and places (`text` is an optional note)
+on:
+  workflow_dispatch:
+    inputs:
+      job: { description: "Job id, e.g. t-20261208-0130", required: true }
+      mode: { description: "new | edit | next", required: true, default: new }
+      text: { description: "The idea, the change, or a note", required: false, default: "" }
+      parent: { description: "Job to edit or continue", required: false, default: "" }
+      model: { description: "OpenCode model", required: false, default: opencode/hy4-flash-free }
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  JOB: ${{ inputs.job }}
+  MODE: ${{ inputs.mode }}
+  SHARDS: 20
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    outputs:
+      comp: ${{ steps.ready.outputs.comp }}
+      frames: ${{ steps.ready.outputs.frames }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TEXT: ${{ inputs.text }}
+      PARENT: ${{ inputs.parent }}
+      MODEL: ${{ inputs.model }}
+      # the voice: quick and lively, almost no gaps between sentences
+      VOICE: bm_george
+      SPEED: "1.1"
+      GAP: "0.08"
+      PARA_GAP: "0.2"
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: runner }
+      - uses: actions/checkout@v4
+        with: { repository: mohamedabubasith/basivo-toons, path: w/toons }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: astral-sh/setup-uv@v6
+      - name: Packages
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          pip install -q numpy scipy pillow
+      - name: Project
+        working-directory: w
+        run: |
+          if [ "$MODE" = new ]; then
+            sh toons/scripts/run toon.py init project
+          else
+            [ -n "$PARENT" ] || { echo "mode $MODE needs a parent job"; exit 1; }
+            gh release download "toon-$PARENT" -R "$GITHUB_REPOSITORY" -p project.tar.gz
+            mkdir project && tar -xzf project.tar.gz -C project && rm project.tar.gz
+            (cd project && npm ci --no-audit --no-fund --loglevel=error)
+          fi
+          (cd project && npx remotion browser ensure)
+          rm -f project/out/ready.json
+      - name: Task
+        working-directory: w
+        run: |
+          cp ../runner/.github/prompts/toon.md AGENTS.md
+          echo '{"$schema":"https://opencode.ai/config.json","permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"}}' > opencode.json
+          case "$MODE" in
+            new)  head="TASK: make part 1 of a new series. Name it part1 (\$T new project part1, composition Part1Short) and start project/STORY.md.
+          The owner's idea (if empty, pick one surprising true story from history or science yourself):" ;;
+            edit) head="TASK: the owner wants a change to the newest part listed in project/STORY.md. Change only what they ask and keep everything else. Redo only the steps the change affects (script, voice, shots, sound, stills), update STORY.md and write ready.json for that part.
+          The change:" ;;
+            next) head="TASK: make the next part of this series. Read project/STORY.md. Create the next part (\$T new project partN, N = last part + 1), copy the cast and world files from the last part so the characters and places stay the same, continue the story from where the last part ended, and end on a line that makes people want the next part. Update STORY.md.
+          The owner's note for this part (may be empty):" ;;
+            *) echo "unknown mode: $MODE"; exit 1 ;;
+          esac
+          { printf '%s\n' "$head"; printf '%s\n' "$TEXT"; } > TASK.md
+      - name: Agent (OpenCode, free model)
+        working-directory: w
+        timeout-minutes: 170
+        run: npx -y opencode-ai@1.19.6 run -m "$MODEL" "Read AGENTS.md (your rules) and TASK.md (your task), then do the task. $(cat TASK.md)"
+      - name: Ready
+        id: ready
+        working-directory: w/project
+        run: |
+          test -f out/ready.json || { echo "the agent did not write out/ready.json"; exit 1; }
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, os
+          r = json.load(open("out/ready.json"))
+          assert int(r["frames"]) > 0, "frames"
+          assert os.path.exists(f"audio/{r['name']}/mix.wav"), "no audio mix"
+          print(f"comp={r['comp']}")
+          print(f"frames={int(r['frames'])}")
+          EOF
+          tar --exclude=node_modules --exclude='out/*.mp4' --exclude=out/stills -czf ../../project.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with: { name: project, path: project.tar.gz, retention-days: 3 }
+
+  render:
+    needs: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      max-parallel: 16 # leave a few runners for the other flows
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      COMP: ${{ needs.write.outputs.comp }}
+      FRAMES: ${{ needs.write.outputs.frames }}
+      I: ${{ matrix.shard }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: project }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Project
+        run: |
+          mkdir p && tar -xzf project.tar.gz -C p
+          cd p && npm ci --no-audit --no-fund --loglevel=error && npx remotion browser ensure
+      - name: Render this shard (3D drawn at half size)
+        working-directory: p
+        run: |
+          a=$(( FRAMES * I / SHARDS )); b=$(( FRAMES * (I + 1) / SHARDS - 1 ))
+          npx remotion render src/index.ts "$COMP" "../part-$(printf %02d "$I").mp4" --frames="$a-$b" \
+            --codec h264 --crf 18 --scale 1 --gl angle-egl --props '{"post":{"dpr":0.5}}'
+      - uses: actions/upload-artifact@v4
+        with: { name: "part-${{ matrix.shard }}", path: "part-*.mp4", retention-days: 1 }
+
+  finish:
+    needs: [write, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      title: ${{ steps.pub.outputs.title }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "part-*", merge-multiple: true, path: parts }
+      - uses: actions/download-artifact@v4
+        with: { name: project }
+      - name: Join, add sound, publish
+        id: pub
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          mkdir p && tar -xzf project.tar.gz -C p
+          name=$(jq -r .name p/out/ready.json); title=$(jq -r '.title // .name' p/out/ready.json)
+          ls parts/part-*.mp4 | sort | sed "s|^|file '$PWD/|; s|$|'|" > list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -map 0:v -c copy video.mp4
+          ffmpeg -v error -y -i video.mp4 -i "p/audio/$name/mix.wav" -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k \
+            -shortest -movflags +faststart final.mp4
+          ffmpeg -v error -y -i final.mp4 -vf scale=720:-2 -c:v libx264 -crf 26 -preset veryfast -c:a aac -b:a 128k \
+            -movflags +faststart telegram.mp4
+          got=$(ffprobe -v error -count_packets -select_streams v:0 -show_entries stream=nb_read_packets -of csv=p=0 final.mp4)
+          echo "frames: $got of ${{ needs.write.outputs.frames }}"
+          files="final.mp4 telegram.mp4 project.tar.gz"; [ -f p/out/sheet.jpg ] && cp p/out/sheet.jpg . && files="$files sheet.jpg"
+          printf 'mode %s, %s frames. Made with basivo-toons and a free OpenCode model.\n' "$MODE" "$got" > notes.md
+          gh release create "toon-$JOB" $files -R "$GITHUB_REPOSITORY" -t "$title" -F notes.md
+          { echo "title<<EOT"; echo "$title"; echo "EOT"; } >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: [write, render, finish]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Tell n8n
+        env:
+          HOOK: ${{ secrets.TOON_HOOK }}
+          OK: ${{ needs.finish.result == 'success' }}
+          TITLE: ${{ needs.finish.outputs.title }}
+        run: |
+          [ -n "$HOOK" ] || { echo "TOON_HOOK is not set"; exit 0; }
+          jq -n --arg job "$JOB" --arg mode "$MODE" --arg ok "$OK" --arg title "$TITLE" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg video "https://github.com/$GITHUB_REPOSITORY/releases/download/toon-$JOB/telegram.mp4" \
+            '{job:$job, mode:$mode, ok:($ok=="true"), title:$title, run:$run, video:$video}' |
+            curl -fsS -X POST "$HOOK" -H 'content-type: application/json' --data-binary @- -o /dev/null
