@@ -74,3 +74,7 @@ the height, whole heads inside the frame, nothing closer than head and shoulders
 lists failing frame ranges. Fix each FAIL in the camera or layout (never by changing `RULES` in `frame.ts`) and run
 it again until it prints `framing ok`. The Action runs the same check and stops if it fails.
 Write one line per step you finish to `project/PROGRESS.md`.
+
+**Time budget: 90 minutes for the whole task.** Each still takes about 20 s on this runner, so render only the
+stills you need. After the first stills, do at most 2 rounds of fixes (re-render only the shots you changed), then
+make sure `$T framing` passes and write `ready.json`. Make small, targeted edits instead of rewriting whole files.
