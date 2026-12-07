@@ -29,5 +29,5 @@ own repos at run time.
 - Each new flow adds a row to the table above and to the README.
 - Use the GitHub account `mohamedabubasith`. The commit author is `mohamedabu.basith@gmail.com`.
 - Free runners are shared by all of the owner's repos (20 jobs at once). A flow that fans out keeps
-  `max-parallel` at 16 or below.
+  `max-parallel` at 12 or below, leaving 8 runners for the channel videos.
 - AI agents in flows use free models, through OpenCode. Never put a Claude subscription token in this repo.

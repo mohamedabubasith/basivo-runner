@@ -112,7 +112,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: true
-      max-parallel: 16 # leave a few runners for the other flows
+      max-parallel: 12 # leave 8 of the 20 free runners for the 3 channels
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     env:
