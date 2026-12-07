@@ -36,7 +36,7 @@ checks it. So your last step is always to write `project/out/ready.json`:
 
 ## The video
 
-- 55–60 s, 1080×1920, English, an original story. Never copy another creator's story or characters.
+- 55–60 s, at the frame size in TASK.md (strict: design every camera for it, never crop or reframe), English, an original story. Never copy another creator's story or characters.
 - **Voice:** a lively storyteller with a quick pace and no real pauses. Use
   `$T voice script.txt public/<name>/vo --voice $VOICE --speed $SPEED --gap $GAP --para-gap $PARA_GAP`
   (the Action sets these). Aim for 165–175 words in 60 s. The first sentence is the hook, with something strange
@@ -68,4 +68,9 @@ checks it. So your last step is always to write `project/out/ready.json`:
 Make the stills (`$T stills`, one key frame per shot) and a contact sheet (`$T sheet project/out/sheet.jpg ...`).
 **Open the sheet image and look at it.** Every shot must clearly and sharply show at least one character: not an
 empty set, not a blurred close-up of props, not dark or grey. If a still fails, fix that shot's camera, cast or
-light and make the stills again. Write one line per step you finish to `project/PROGRESS.md`.
+light and make the stills again. Each still prints its framing check: fix every `FRAMING:` line.
+Then run `$T framing project <Comp>`: it checks EVERY frame at the video's size (biggest character at least 25 % of
+the height, whole heads inside the frame, nothing closer than head and shoulders, text inside the central 80 %) and
+lists failing frame ranges. Fix each FAIL in the camera or layout (never by changing `RULES` in `frame.ts`) and run
+it again until it prints `framing ok`. The Action runs the same check and stops if it fails.
+Write one line per step you finish to `project/PROGRESS.md`.

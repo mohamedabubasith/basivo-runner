@@ -13,6 +13,7 @@ on:
       text: { description: "The idea, the change, or a note", required: false, default: "" }
       parent: { description: "Job to edit or continue", required: false, default: "" }
       model: { description: "OpenCode model", required: false, default: opencode/hy4-flash-free }
+      size: { description: "Frame size WxH (new series only; edit and next keep the series size)", required: false, default: 1080x1920 }
 
 permissions:
   contents: write
@@ -38,6 +39,7 @@ jobs:
       TEXT: ${{ inputs.text }}
       PARENT: ${{ inputs.parent }}
       MODEL: ${{ inputs.model }}
+      SIZE: ${{ inputs.size }}
       # the voice: quick and lively, almost no gaps between sentences
       VOICE: bm_fable
       SPEED: "1.2"
@@ -75,12 +77,13 @@ jobs:
         run: |
           cp ../runner/.github/prompts/toon.md AGENTS.md
           echo '{"$schema":"https://opencode.ai/config.json","permission":{"edit":"allow","bash":"allow","webfetch":"allow","external_directory":"allow"}}' > opencode.json
+          case "$SIZE" in *[!0-9x]*|"") echo "bad size: $SIZE"; exit 1;; esac
           case "$MODE" in
-            new)  head="TASK: make part 1 of a new series. Name it part1 (\$T new project part1, composition Part1Short) and start project/STORY.md.
+            new)  head="TASK: make part 1 of a new series at frame size $SIZE (strict: never change it). Name it part1 (\$T new project part1 --size $SIZE, composition Part1Short), start project/STORY.md and write the size in it.
           The owner's idea (if empty, pick one surprising true story from history or science yourself):" ;;
             edit) head="TASK: the owner wants a change to the newest part listed in project/STORY.md. Change only what they ask and keep everything else. Redo only the steps the change affects (script, voice, shots, sound, stills), update STORY.md and write ready.json for that part.
           The change:" ;;
-            next) head="TASK: make the next part of this series. Read project/STORY.md. Create the next part (\$T new project partN, N = last part + 1), copy the cast and world files from the last part so the characters and places stay the same, continue the story from where the last part ended, and end on a line that makes people want the next part. Update STORY.md.
+            next) head="TASK: make the next part of this series. Read project/STORY.md. Create the next part at the series frame size written in STORY.md (\$T new project partN --size WxH, N = last part + 1), copy the cast and world files from the last part so the characters and places stay the same, continue the story from where the last part ended, and end on a line that makes people want the next part. Update STORY.md.
           The owner's note for this part (may be empty):" ;;
             *) echo "unknown mode: $MODE"; exit 1 ;;
           esac
@@ -107,6 +110,9 @@ jobs:
           print(f"comp={r['comp']}")
           print(f"frames={int(r['frames'])}")
           EOF
+          # strict frame size: every frame must pass the plugin's framing check before 20 runners render it
+          comp=$(jq -r .comp out/ready.json)
+          if grep -q "\"${comp}Framing\"" src/Root.tsx; then python3 ../toons/scripts/toon.py framing . "$comp"; fi
           tar --exclude=node_modules --exclude='out/*.mp4' --exclude=out/stills -czf ../../project.tar.gz .
       - uses: actions/upload-artifact@v4
         with: { name: project, path: project.tar.gz, retention-days: 3 }
