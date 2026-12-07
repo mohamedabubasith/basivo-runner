@@ -1,6 +1,7 @@
 name: toon
 # Makes one ~60 s cartoon video part with the basivo-toons plugin and a free OpenCode model, renders it on 20
-# runners, and publishes it as the release toon-<job>. Started by n8n (Telegram bot); tells n8n when done.
+# runners, and publishes it as the release toon-<job>. Started by n8n (Telegram bot), which polls the run and
+# sends release asset telegram.mp4 when it succeeds.
 #   mode new  : a new series, part 1, from the idea in `text`
 #   mode edit : change the newest part of job `parent` as `text` says (the result is a new job)
 #   mode next : the next part of job `parent`'s series, same cast and places (`text` is an optional note)
@@ -168,20 +169,3 @@ jobs:
           gh release create "toon-$JOB" $files -R "$GITHUB_REPOSITORY" -t "$title" -F notes.md
           { echo "title<<EOT"; echo "$title"; echo "EOT"; } >> "$GITHUB_OUTPUT"
 
-  notify:
-    needs: [write, render, finish]
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Tell n8n
-        env:
-          HOOK: ${{ secrets.TOON_HOOK }}
-          OK: ${{ needs.finish.result == 'success' }}
-          TITLE: ${{ needs.finish.outputs.title }}
-        run: |
-          [ -n "$HOOK" ] || { echo "TOON_HOOK is not set"; exit 0; }
-          jq -n --arg job "$JOB" --arg mode "$MODE" --arg ok "$OK" --arg title "$TITLE" \
-            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --arg video "https://github.com/$GITHUB_REPOSITORY/releases/download/toon-$JOB/telegram.mp4" \
-            '{job:$job, mode:$mode, ok:($ok=="true"), title:$title, run:$run, video:$video}' |
-            curl -fsS -X POST "$HOOK" -H 'content-type: application/json' --data-binary @- -o /dev/null

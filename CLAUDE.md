@@ -10,14 +10,14 @@ own repos at run time.
    credential "GitHub render token".
 2. The workflow does the work and publishes the result as a release named `<flow>-<job>` (files plus whatever is
    needed to continue the job later).
-3. Its last job POSTs a short JSON result to the flow's n8n webhook (secret `<FLOW>_HOOK`), and n8n tells the user
-   (for example on Telegram).
+3. n8n polls the run (`GET /actions/runs/<id>`, from the dispatch reply) every few minutes. When it ends, n8n
+   fetches the release files and tells the user (for example on Telegram). No webhook secrets are needed.
 
 ## Flows
 
-| Workflow | What it does | n8n | Secret |
-|---|---|---|---|
-| `.github/workflows/toon.yml` | A ~60 s cartoon video part with the basivo-toons plugin and a free OpenCode model: new series, edit, next part. Rules for its agent: `.github/prompts/toon.md`. | "Toons Studio" (Telegram bot) | `TOON_HOOK` |
+| Workflow | What it does | n8n |
+|---|---|---|
+| `.github/workflows/toon.yml` | A ~60 s cartoon video part with the basivo-toons plugin and a free OpenCode model: new series, edit, next part. Rules for its agent: `.github/prompts/toon.md`. | "Toons Studio" (Telegram bot @toon_studio_bot) |
 
 ## Rules for this repo
 
