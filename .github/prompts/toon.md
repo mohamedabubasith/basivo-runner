@@ -39,25 +39,28 @@ checks it. So your last step is always to write `project/out/ready.json`:
 - 55–60 s, 1080×1920, English, an original story. Never copy another creator's story or characters.
 - **Voice:** a lively storyteller with a quick pace and no real pauses. Use
   `$T voice script.txt public/<name>/vo --voice $VOICE --speed $SPEED --gap $GAP --para-gap $PARA_GAP`
-  (the Action sets these). Aim for 150–165 words in 60 s. The first sentence is the hook, with something strange
+  (the Action sets these). Aim for 165–175 words in 60 s. The first sentence is the hook, with something strange
   in it. Then something doubts or laughs at the hero, the explanation comes about two-thirds in, and it ends on
   one simple line.
-- **Camera:** it moves in at least 70% of frames, with no locked-off shots. 7 shots in 10 end closer than they
-  start (slow push-in). Use slow orbits around the hero object, crane-ups to show scale, and parallax past
-  foreground props. Often the camera's move makes a character seem to move.
-- **Transitions:** almost no hard cuts. Shots blend in 3–6 frames with both shots still moving, or join through a
-  camera move. Show time passing with a change of light, never a title card.
+- **Pace: cartoon speed.** Shots last mostly 0.5–1.5 s (average about 1 s); none is longer than 2.5 s. Never use
+  a slow drift: every camera move takes 1 s or less.
+- **Camera:** whip pans with motion blur (4–6 frames), snap and crash zooms with overshoot on the beats (6–8
+  frames), fast 90–180° orbits in under 1 s, shake on impacts. Vary the angles: extreme low, bird's-eye, dutch tilt,
+  over-the-shoulder, extreme close-up.
+- **Cuts:** hard cuts and smash cuts on the beat and on the voice, whip-pan transitions, and 1–2 white impact
+  frames on big hits. No soft crossfades.
 - **Sets:** real depth in 3 layers (foreground props, characters, far background), haze, and a blurred far
   background. Full of texture: wood, pebbles, grass tufts, awnings, flags, birds. Characters stay flat 2D with a
   thick dark outline and cast a shadow on the set. A held prop is drawn big, about the size of a head.
 - **Light:** a warm low sun and blue-tinted shadows. Each shot is one deep colour with one bright spot. Never grey,
   muddy or pink-washed.
-- **Acting:** characters turn, lean, crouch and gesture; they never stand to camera like statues. Faces change on
-  the spoken word. Add a slow breath (about 3.5 s) and a small eased head tilt on each face change. No jitter: no
-  idle shake and no outline flicker.
+- **Acting:** squash and stretch, anticipation before big moves, overshoot, smears and speed lines on fast moves,
+  cartoon takes (eyes pop, jaw drop), running and zipping across the frame. Poses change every 0.3–0.6 s, with no
+  idle standing and no jitter.
 - **Captions:** 1–2 words at a time, about 0.33 s each, at 70% of the height, white with a dark outline and a soft
-  shadow, each landing on its word.
-- **Sound:** the skill's code-made music and effects, with a whoosh on every shot change, music ducked under the
+  shadow, popping in with a small overshoot, each landing on its word, kept off faces.
+- **Sound:** fast code-made music (140–160 bpm) and many cartoon effects made in code (whooshes, boings, pops,
+  slide whistles, impact thuds), music ducked under the
   voice, and -14 LUFS. Write the final mix to `audio/<name>/mix.wav`.
 
 ## Quality bar (check before ready.json)
