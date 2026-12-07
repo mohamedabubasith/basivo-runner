@@ -88,7 +88,12 @@ jobs:
       - name: Agent (OpenCode, free model)
         working-directory: w
         timeout-minutes: 170
-        run: npx -y opencode-ai@1.19.6 run -m "$MODEL" "Read AGENTS.md (your rules) and TASK.md (your task), then do the task. $(cat TASK.md)"
+        run: |
+          # heartbeat: OpenCode prints nothing while the model writes a big file or a still renders (up to ~1 min
+          # a frame on a CPU runner), so show once a minute what is running
+          ( while sleep 60; do echo "[heartbeat $(date -u +%H:%M)] $(ps -eo comm= | grep -E '^(node|python3?|ffmpeg|chrome|headless_shell|uv)$' | sort | uniq -c | tr -s ' \n' ' ')"; done ) &
+          npx -y opencode-ai@1.19.6 run -m "$MODEL" "Read AGENTS.md (your rules) and TASK.md (your task), then do the task. $(cat TASK.md)"
+          kill %1 2>/dev/null || true
       - name: Ready
         id: ready
         working-directory: w/project
