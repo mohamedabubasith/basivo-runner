@@ -82,7 +82,7 @@ jobs:
           m = WhisperModel("base.en", device="cpu", compute_type="int8")
           for l in json.load(open("lines.json")):
               d = f"out/line_{l['id']}"
-              segs, _ = m.transcribe(f"{d}/voice.wav", word_timestamps=True, initial_prompt=l["text"])
+              segs, _ = m.transcribe(f"{d}/voice.wav", word_timestamps=True, condition_on_previous_text=False, vad_filter=False)
               ws = [{"word": w.word.strip(), "text": w.word.strip(), "start": round(w.start, 3), "end": round(w.end, 3), "frame": int(w.start * 30)} for s in segs for w in s.words]
               json.dump(ws, open(f"{d}/words.json", "w"), indent=1)
           PY
