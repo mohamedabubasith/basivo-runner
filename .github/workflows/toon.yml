@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
-      fail-fast: true
+      fail-fast: false # one bad runner must not cancel the other parts
       max-parallel: 12 # leave 8 of the 20 free runners for the 3 channels
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
@@ -143,8 +143,13 @@ jobs:
         working-directory: p
         run: |
           a=$(( FRAMES * I / SHARDS )); b=$(( FRAMES * (I + 1) / SHARDS - 1 ))
-          npx remotion render src/index.ts "$COMP" "../part-$(printf %02d "$I").mp4" --frames="$a-$b" \
-            --codec h264 --crf 18 --scale 1 --gl angle-egl --props '{"post":{"dpr":0.5}}'
+          # swiftshader = software WebGL; angle-egl needs a GPU and failed on GitHub runners ("Error creating WebGL context")
+          for try in 1 2; do
+            npx remotion render src/index.ts "$COMP" "../part-$(printf %02d "$I").mp4" --frames="$a-$b" \
+              --codec h264 --crf 18 --scale 1 --gl swiftshader --props '{"post":{"dpr":0.5}}' && exit 0
+            echo "render try $try failed"; sleep 10
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with: { name: "part-${{ matrix.shard }}", path: "part-*.mp4", retention-days: 1 }
 
