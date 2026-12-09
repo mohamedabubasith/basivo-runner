@@ -46,7 +46,7 @@ jobs:
       GAP: "0.08"
       PARA_GAP: "0.2"
       # CPU runner: software WebGL for stills, framing and info (angle-egl needs a GPU)
-      TOON_GL: swiftshader
+      TOON_GL: swangle
     steps:
       - uses: actions/checkout@v4
         with: { path: runner }
@@ -149,10 +149,10 @@ jobs:
         working-directory: p
         run: |
           a=$(( FRAMES * I / SHARDS )); b=$(( FRAMES * (I + 1) / SHARDS - 1 ))
-          # swiftshader = software WebGL; angle-egl needs a GPU and failed on GitHub runners ("Error creating WebGL context")
+          # swangle = SwiftShader through ANGLE (software WebGL). angle-egl and plain swiftshader both fail on GitHub runners ("Error creating WebGL context")
           for try in 1 2; do
             npx remotion render src/index.ts "$COMP" "../part-$(printf %02d "$I").mp4" --frames="$a-$b" \
-              --codec h264 --crf 18 --scale 1 --gl swiftshader && exit 0
+              --codec h264 --crf 18 --scale 1 --gl swangle && exit 0
             echo "render try $try failed"; sleep 10
           done
           exit 1
