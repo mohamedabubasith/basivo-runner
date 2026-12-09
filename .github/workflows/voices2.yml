@@ -1,0 +1,89 @@
+name: voices2
+run-name: "voices2 ${{ inputs.engine }} ${{ inputs.name }}"
+# Natural dialogue voices on GitHub (CPU), no account, no key. Two free engines:
+#   chatterbox - Resemble AI Chatterbox (MIT). Each character's timbre comes from a synthetic reference clip (Kokoro
+#                voice `ref`, so no real person's voice is cloned); `exag` = emotion 0.25-1.0.
+#   parler     - Parler-TTS mini v1 (Apache-2.0): the voice is described in words (`desc`).
+# Input: base64 JSON list [{id, text, ref, exag, desc}]. Output artifact <name>-<engine>: line_<id>/voice.wav (+ words.json
+# from faster-whisper word timestamps).
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: "short name for the artifact", required: true }
+      engine: { description: "chatterbox or parler", required: true, default: chatterbox }
+      lines: { description: "base64 JSON list of {id, text, ref, exag, desc}", required: true }
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: mohamedabubasith/basivo-toons, path: toons }
+      - uses: astral-sh/setup-uv@v6
+      - name: Check inputs
+        env: { LINES: "${{ inputs.lines }}" }
+        run: |
+          case "${{ inputs.name }}" in *[!A-Za-z0-9_-]*|'') echo "bad name"; exit 1;; esac
+          case "${{ inputs.engine }}" in chatterbox|parler) ;; *) echo "bad engine"; exit 1;; esac
+          echo "$LINES" | base64 -d > lines.json
+          python3 -c "import json,re; [re.fullmatch(r'[\w-]{1,12}', str(l['id'])) or exit(1) for l in json.load(open('lines.json'))]"
+          mkdir -p out refs
+      - name: Reference clips (Kokoro timbre, chatterbox only)
+        if: inputs.engine == 'chatterbox'
+        run: |
+          python3 - <<'PY'
+          import json, re, subprocess
+          refs = {l["ref"] for l in json.load(open("lines.json"))}
+          txt = "I have worked in this old hotel for many years, and every night the clock in the lobby strikes three. Some guests come late, some never come at all."
+          for v in refs:
+              assert re.fullmatch(r"[a-z]{2}_[a-z]+", v)
+              open(f"refs/{v}.txt", "w").write(txt + "\n")
+              subprocess.run(["sh", "toons/scripts/run", "toon.py", "voice", f"refs/{v}.txt", f"refs/{v}", "--voice", v], check=True)
+          PY
+      - name: Voice every line
+        run: |
+          if [ "${{ inputs.engine }}" = chatterbox ]; then
+            uv venv -p 3.11 .v && . .v/bin/activate && uv pip install chatterbox-tts torchaudio
+            python - <<'PY'
+          import json, os, torch, torchaudio as ta
+          from chatterbox.tts import ChatterboxTTS
+          torch.manual_seed(7)
+          m = ChatterboxTTS.from_pretrained(device="cpu")
+          for l in json.load(open("lines.json")):
+              os.makedirs(f"out/line_{l['id']}", exist_ok=True)
+              w = m.generate(l["text"], audio_prompt_path=f"refs/{l['ref']}/voice.wav", exaggeration=float(l.get("exag", 0.5)), cfg_weight=float(l.get("cfg", 0.5)))
+              ta.save(f"out/line_{l['id']}/voice.wav", w, m.sr); print("done", l["id"], flush=True)
+          PY
+          else
+            uv venv -p 3.11 .v && . .v/bin/activate && uv pip install "git+https://github.com/huggingface/parler-tts.git" soundfile
+            python - <<'PY'
+          import json, os, torch, soundfile as sf
+          from parler_tts import ParlerTTSForConditionalGeneration
+          from transformers import AutoTokenizer
+          torch.manual_seed(7)
+          n = "parler-tts/parler-tts-mini-v1"
+          m = ParlerTTSForConditionalGeneration.from_pretrained(n); tok = AutoTokenizer.from_pretrained(n)
+          for l in json.load(open("lines.json")):
+              os.makedirs(f"out/line_{l['id']}", exist_ok=True)
+              a = m.generate(input_ids=tok(l["desc"], return_tensors="pt").input_ids, prompt_input_ids=tok(l["text"], return_tensors="pt").input_ids)
+              sf.write(f"out/line_{l['id']}/voice.wav", a.cpu().numpy().squeeze(), m.config.sampling_rate); print("done", l["id"], flush=True)
+          PY
+          fi
+      - name: Word times (faster-whisper)
+        run: |
+          uv venv -p 3.11 .w && . .w/bin/activate && uv pip install faster-whisper
+          python - <<'PY'
+          import json, os
+          from faster_whisper import WhisperModel
+          m = WhisperModel("base.en", device="cpu", compute_type="int8")
+          for l in json.load(open("lines.json")):
+              d = f"out/line_{l['id']}"
+              segs, _ = m.transcribe(f"{d}/voice.wav", word_timestamps=True, initial_prompt=l["text"])
+              ws = [{"word": w.word.strip(), "text": w.word.strip(), "start": round(w.start, 3), "end": round(w.end, 3), "frame": int(w.start * 30)} for s in segs for w in s.words]
+              json.dump(ws, open(f"{d}/words.json", "w"), indent=1)
+          PY
+          ls -R out | head -80
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ inputs.name }}-${{ inputs.engine }}", path: out, retention-days: 7 }
