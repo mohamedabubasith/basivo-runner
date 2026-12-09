@@ -48,6 +48,8 @@ jobs:
             uv venv -p 3.11 .v && . .v/bin/activate && uv pip install chatterbox-tts torchaudio
             python - <<'PY'
           import json, os, torch, torchaudio as ta
+          import perth
+          if perth.PerthImplicitWatermarker is None: perth.PerthImplicitWatermarker = perth.DummyWatermarker  # native lib missing on the runner
           from chatterbox.tts import ChatterboxTTS
           torch.manual_seed(7)
           m = ChatterboxTTS.from_pretrained(device="cpu")
