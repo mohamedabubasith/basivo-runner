@@ -22,9 +22,10 @@ checks it. So your last step is always to write `project/out/ready.json`:
 {"comp": "Part1Short", "name": "part1", "frames": 1800, "title": "A short title for the video"}
 ```
 
-- `comp` and `frames` must match `src/Root.tsx` and the voice length.
-- Never run the full render (`$T render`): it takes hours on this machine and the Action does it.
-- Keep the engine's `post.dpr` override in `<Name>.tsx` (the Action renders the 3D at half size with it).
+- `comp` must match `src/Root.tsx`; `frames` = `TOTAL` in story.ts (story frames, 30 per second, matching the voice
+  length). The video plays at 60 fps; the Action reads the output frame count with `$T info`.
+- Never run the full render (`$T render`): it takes hours on this machine and the Action does it at full size.
+- Timing: every frame number you write (story.ts, words.json, stills, sound) is a story frame at 30 per second.
 
 ## The series file
 
@@ -42,13 +43,22 @@ checks it. So your last step is always to write `project/out/ready.json`:
   (the Action sets these). Aim for 165–175 words in 60 s. The first sentence is the hook, with something strange
   in it. Then something doubts or laughs at the hero, the explanation comes about two-thirds in, and it ends on
   one simple line.
-- **Pace: cartoon speed.** Shots last mostly 0.5–1.5 s (average about 1 s); none is longer than 2.5 s. Never use
-  a slow drift: every camera move takes 1 s or less.
-- **Camera:** whip pans with motion blur (4–6 frames), snap and crash zooms with overshoot on the beats (6–8
-  frames), fast 90–180° orbits in under 1 s, shake on impacts. Vary the angles: extreme low, bird's-eye, dutch tilt,
-  over-the-shoulder, extreme close-up.
-- **Cuts:** hard cuts and smash cuts on the beat and on the voice, whip-pan transitions, and 1–2 white impact
-  frames on big hits. No soft crossfades.
+- **Camera: shoot it like a film crew.** Read `toons/skills/toon/references/CAMERA.md` fully. First write the
+  coverage plan in `SCRIPT.md`: one line per shot with subject, size (ews/ws/fs/mws/ms/mcu/cu or insert), angle,
+  move, focus and why. Then write EVERY camera in story.ts with the camera kit (`import * as K from "./camera"`:
+  `K.shot`, `K.two`, `K.ots`, `K.insert`, `K.pov`, `K.establish`, `K.track`, `K.arc`, `K.crane`, `K.push`, `K.pull`,
+  `K.whip`, `K.vertigo`, `K.handheld`, `K.dutch`, `K.shake`, `K.seq`) and the focus with `K.eyes`, `K.rack`,
+  `K.blur` in the DOF table. Replace all of the bridge example's cameras; never hand-type camera coordinates.
+  Give each character a `Subject` with its feet position per frame, drawn height `h` and facing.
+- **Film grammar:** open each scene with an establishing or wide shot, go closer as the feeling rises, use inserts
+  for the key object and a close-up for the strongest reaction. Change size by at least one step at every cut on the
+  same subject. Keep the 180° rule in conversations (`K.two` side, `K.ots` shoulders). Leave look room
+  (`place: "lead"`). Every move has a reason: follow action (`track`), reveal (`pull`, `crane`), or tension
+  (`push`, `vertigo`, `handheld`).
+- **Pace:** shots mostly 1.5–4 s (average about 2.5 s), shorter (0.7–1.2 s) only in an action burst, longer for a
+  reveal. Never a long static hold: a slow push or a motivated move keeps the frame alive.
+- **Cuts:** hard cuts on action or on the voice beat; a whip pan or a white impact frame for energy; a crossfade
+  only for a jump in time or place.
 - **Sets:** real depth in 3 layers (foreground props, characters, far background), haze, and a blurred far
   background. Full of texture: wood, pebbles, grass tufts, awnings, flags, birds. Characters stay flat 2D with a
   thick dark outline and cast a shadow on the set. A held prop is drawn big, about the size of a head.
