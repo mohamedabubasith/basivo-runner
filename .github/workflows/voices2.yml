@@ -55,6 +55,7 @@ jobs:
           m = ChatterboxTTS.from_pretrained(device="cpu")
           for l in json.load(open("lines.json")):
               os.makedirs(f"out/line_{l['id']}", exist_ok=True)
+              torch.manual_seed(int(l.get("seed", 7)))
               w = m.generate(l["text"], audio_prompt_path=f"refs/{l['ref']}/voice.wav", exaggeration=float(l.get("exag", 0.5)), cfg_weight=float(l.get("cfg", 0.5)))
               ta.save(f"out/line_{l['id']}/voice.wav", w, m.sr); print("done", l["id"], flush=True)
           PY
