@@ -1,0 +1,39 @@
+name: voices
+run-name: "voices ${{ inputs.name }}"
+# Voices a list of dialogue lines with the toon plugin's Kokoro voice (one voice per line), so the speech model never
+# runs on the owner's Mac. Input: base64 of a JSON list [{id, voice, speed, text}]. Output artifact <name>-voices:
+# line_<id>/voice.wav + words.json per line.
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: "short name for the artifact", required: true }
+      lines: { description: "base64 JSON list of {id, voice, speed, text}", required: true }
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: mohamedabubasith/basivo-toons, path: toons }
+      - uses: astral-sh/setup-uv@v6
+      - name: Voice every line
+        env:
+          LINES: ${{ inputs.lines }}
+        run: |
+          case "${{ inputs.name }}" in *[!A-Za-z0-9_-]*|'') echo "bad name"; exit 1;; esac
+          mkdir -p out
+          echo "$LINES" | base64 -d > lines.json
+          python3 - <<'PY'
+          import json, re, subprocess
+          for l in json.load(open("lines.json")):
+              i, v = str(l["id"]), str(l["voice"])
+              assert re.fullmatch(r"[\w-]{1,12}", i) and re.fullmatch(r"[a-z]{2}_[a-z]+", v), l
+              open(f"line_{i}.txt", "w").write(l["text"] + "\n")
+              subprocess.run(["sh", "toons/scripts/run", "toon.py", "voice", f"line_{i}.txt", f"out/line_{i}", "--voice", v,
+                              "--speed", str(float(l.get("speed", 1.0)))], check=True)
+          PY
+          ls -R out | head -60
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ inputs.name }}-voices", path: out, retention-days: 7 }
