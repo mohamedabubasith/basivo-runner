@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-        with: { repository: kelano86/reverse-video, ref: 0b4e1b3, path: rv }
+        with: { repository: kelano86/reverse-video, ref: 0b4e1b329c38e7420aeb6d11488ab4c49ef90e7d, path: rv }
       - uses: astral-sh/setup-uv@v6
       - name: Check inputs
         env: { IDS: "${{ inputs.ids }}", NAME: "${{ inputs.name }}" }
