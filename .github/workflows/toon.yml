@@ -14,6 +14,7 @@ on:
       parent: { description: "Job to edit or continue", required: false, default: "" }
       model: { description: "OpenCode model", required: false, default: opencode/hy4-flash-free }
       size: { description: "Frame size WxH (new series only; edit and next keep the series size)", required: false, default: 1080x1920 }
+      from_run: { description: "Reuse the finished project of this earlier toon run (its id) and only render again; skips the writer", required: false, default: "" }
 
 permissions:
   contents: write
@@ -45,6 +46,7 @@ jobs:
       SPEED: "1.2"
       GAP: "0.08"
       PARA_GAP: "0.2"
+      FROM_RUN: ${{ inputs.from_run }}
       # CPU runner: software WebGL for stills, framing and info (angle-egl needs a GPU)
       TOON_GL: swangle
     steps:
@@ -64,7 +66,14 @@ jobs:
       - name: Project
         working-directory: w
         run: |
-          if [ "$MODE" = new ]; then
+          if [ -n "$FROM_RUN" ]; then  # render again what an earlier run already wrote (its `project` artifact, kept 3 days)
+            case "$FROM_RUN" in *[!0-9]*) echo "bad run id"; exit 1;; esac
+            gh run download "$FROM_RUN" -R "$GITHUB_REPOSITORY" -n project -D /tmp/prev
+            mkdir project && tar -xzf /tmp/prev/project.tar.gz -C project
+            cp toons/engine/scripts/info.mjs project/scripts/
+            (cd project && npm ci --no-audit --no-fund --loglevel=error && npx remotion browser ensure)
+            exit 0
+          elif [ "$MODE" = new ]; then
             sh toons/scripts/run toon.py init project
           else
             [ -n "$PARENT" ] || { echo "mode $MODE needs a parent job"; exit 1; }
@@ -76,6 +85,7 @@ jobs:
           (cd project && npx remotion browser ensure)
           rm -f project/out/ready.json
       - name: Task
+        if: inputs.from_run == ''
         working-directory: w
         run: |
           cp ../runner/.github/prompts/toon.md AGENTS.md
@@ -92,6 +102,7 @@ jobs:
           esac
           { printf '%s\n' "$head"; printf '%s\n' "$TEXT"; } > TASK.md
       - name: Agent (OpenCode, free model)
+        if: inputs.from_run == ''
         working-directory: w
         timeout-minutes: 170
         run: |
@@ -150,9 +161,10 @@ jobs:
         run: |
           a=$(( FRAMES * I / SHARDS )); b=$(( FRAMES * (I + 1) / SHARDS - 1 ))
           # swangle = SwiftShader through ANGLE (software WebGL). angle-egl and plain swiftshader both fail on GitHub runners ("Error creating WebGL context")
+          # --timeout 300000: in software a heavy frame (or the first one, loading the scene) can take far over the 30 s default
           for try in 1 2; do
             npx remotion render src/index.ts "$COMP" "../part-$(printf %02d "$I").mp4" --frames="$a-$b" \
-              --codec h264 --crf 18 --scale 1 --gl swangle && exit 0
+              --codec h264 --crf 18 --scale 1 --gl swangle --timeout 300000 && exit 0
             echo "render try $try failed"; sleep 10
           done
           exit 1
