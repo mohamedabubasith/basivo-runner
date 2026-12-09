@@ -1,0 +1,57 @@
+name: reverse
+run-name: "reverse ${{ inputs.name }}"
+# Measure the style of up to 5 YouTube videos with the free reverse-video skill (github.com/kelano86/reverse-video,
+# MIT, pinned): cuts, shot lengths, camera moves, captions, speech rate, colour, music bed, effects. CPU only, no
+# account, no key. The artifact holds only the measurements and the frame boards it draws (summary.md, measures.json,
+# listen.json, transcript, img/) and the cross-video compare.md; the downloaded videos are never uploaded.
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: "short name for the artifact", required: true }
+      ids: { description: "space-separated YouTube video ids", required: true }
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: kelano86/reverse-video, ref: 0b4e1b3, path: rv }
+      - uses: astral-sh/setup-uv@v6
+      - name: Check inputs
+        env: { IDS: "${{ inputs.ids }}", NAME: "${{ inputs.name }}" }
+        run: |
+          case "$NAME" in *[!A-Za-z0-9_-]*|'') echo "bad name"; exit 1;; esac
+          n=0; for i in $IDS; do echo "$i" | grep -Eq '^[A-Za-z0-9_-]{11}$' || { echo "bad id"; exit 1; }; n=$((n+1)); done
+          [ "$n" -ge 1 ] && [ "$n" -le 5 ] || { echo "1 to 5 ids"; exit 1; }
+      - name: Set up reverse-video
+        working-directory: rv
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          uv venv --python 3.12 .venv
+          uv pip install -p .venv -q -r scripts/requirements.txt --torch-backend cpu
+          uv pip install -p .venv -q --no-deps rapidocr_onnxruntime
+          .venv/bin/python -I scripts/doctor.py || true
+      - name: Fetch, measure, listen
+        env: { IDS: "${{ inputs.ids }}" }
+        run: |
+          PY=$PWD/rv/.venv/bin/python; S=$PWD/rv/scripts; mkdir -p td/work
+          for i in $IDS; do
+            $PY -I $S/fetch.py "https://www.youtube.com/shorts/$i" td/work/$i
+            $PY -I $S/measure.py td/work/$i
+            $PY -I $S/listen.py td/work/$i
+          done
+          dirs=""; for i in $IDS; do dirs="$dirs td/work/$i"; done
+          [ $(echo $IDS | wc -w) -gt 1 ] && $PY -I $S/compare.py $dirs --out td/compare.md || true
+      - name: Keep only the measurements (no videos)
+        run: |
+          mkdir -p out; [ -f td/compare.md ] && cp td/compare.md out/
+          for d in td/work/*/; do i=$(basename $d); mkdir -p out/$i
+            for f in summary.md measures.json listen.json transcript.txt onscreen_text.txt meta.json; do [ -f $d/$f ] && cp $d/$f out/$i/; done
+            [ -d $d/img ] && cp -r $d/img out/$i/
+          done
+          find out -type f \( -name '*.mp4' -o -name '*.webm' -o -name '*.wav' -o -name '*.m4a' -o -name '*.mkv' \) -delete
+          du -sh out
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ inputs.name }}", path: out, retention-days: 3 }
