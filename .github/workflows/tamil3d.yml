@@ -1,0 +1,218 @@
+name: tamil3d
+# Generates a bilingual (Tamil + English) 3D cutaway mechanical explainer Short using Antigravity CLI (agy),
+# Maya 2 Native voice ("Siddhant" for both Tamil and English), Remotion sharded rendering, and a Verify Agent job.
+on:
+  workflow_dispatch:
+    inputs:
+      job: { description: "Job id, e.g. t3d-20261212-01", required: true }
+      topic: { description: "Topic to explain in 3D cutaway (e.g. 'How a 4-stroke bike engine works')", required: true }
+      model: { description: "Gemini model for agy CLI", required: false, default: "" }
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  JOB: ${{ inputs.job }}
+  SHARDS: 10
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      frames_ta: ${{ steps.ready.outputs.frames_ta }}
+      frames_en: ${{ steps.ready.outputs.frames_en }}
+      topic: ${{ steps.ready.outputs.topic }}
+    env:
+      TOPIC: ${{ inputs.topic }}
+      MODEL: ${{ inputs.model }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SHORTS_VOICE_SPACE: ${{ secrets.SHORTS_VOICE_SPACE }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: runner }
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install system deps and Antigravity CLI
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-noto-core fonts-lohit-taml >/dev/null
+          pip install -q numpy scipy gradio_client edge-tts
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.gemini/antigravity-cli"
+          echo '{"modelProvider":"gemini"}' > "$HOME/.gemini/antigravity-cli/settings.json"
+
+      - name: Bootstrap project
+        working-directory: work
+        run: |
+          mkdir -p src public/vo audio out/stills_ta out/stills_en scripts
+          cat > package.json <<'EOF'
+          {
+            "name": "tamil3d-explainer",
+            "private": true,
+            "type": "module",
+            "dependencies": {
+              "@remotion/bundler": "4.0.548",
+              "@remotion/cli": "4.0.548",
+              "@remotion/renderer": "4.0.548",
+              "react": "19.3.1",
+              "react-dom": "19.3.1",
+              "remotion": "4.0.548",
+              "three": "0.178.0"
+            },
+            "devDependencies": {
+              "@types/react": "19.3.0",
+              "@types/three": "0.178.1",
+              "typescript": "5.9.3"
+            }
+          }
+          EOF
+          npm install --no-audit --no-fund --loglevel=error
+          npx remotion browser ensure
+          cp ../runner/.github/prompts/tamil3d.md AGENTS.md
+
+      - name: Generate bilingual 3D project via Antigravity CLI
+        working-directory: work
+        timeout-minutes: 60
+        run: |
+          MODEL_FLAG=""
+          if [ -n "$MODEL" ]; then MODEL_FLAG="--model $MODEL"; fi
+          agy -p "Read AGENTS.md. Build a complete Tamil + English 3D mechanical cutaway Short for topic: '$TOPIC'. Use voice 'Siddhant' for both Tamil (ta) and English (en) via SHORTS_VOICE_SPACE/HF_TOKEN (fallback edge-tts ta-IN-ValluvarNeural / en-IN-PrabhatNeural). Register compositions ExplainerTa and ExplainerEn in src/Root.tsx (1080x1920, 30fps). Tamil video must have Tamil text+voice; English video must have English text+voice. Render 5 stills each, inspect, run tsc --noEmit, synthesize audio/mix_ta.wav and audio/mix_en.wav, and write out/ready.json." $MODEL_FLAG --dangerously-skip-permissions
+
+      - name: Validate & package project
+        id: ready
+        working-directory: work
+        run: |
+          test -f out/ready.json || { echo "Missing out/ready.json"; exit 1; }
+          npx tsc --noEmit
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, os
+          r = json.load(open("out/ready.json"))
+          assert int(r["frames_ta"]) > 0 and int(r["frames_en"]) > 0
+          assert os.path.exists("audio/mix_ta.wav") and os.path.exists("audio/mix_en.wav")
+          print(f"frames_ta={int(r['frames_ta'])}")
+          print(f"frames_en={int(r['frames_en'])}")
+          print(f"topic={r.get('topic', 'explainer')}")
+          EOF
+          tar --exclude=node_modules --exclude='out/*.mp4' -czf ../project.tar.gz .
+
+      - uses: actions/upload-artifact@v4
+        with: { name: project, path: project.tar.gz, retention-days: 3 }
+
+  render:
+    needs: write
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        lang: [ta, en]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LANG_CODE: ${{ matrix.lang }}
+      SHARD: ${{ matrix.shard }}
+      FRAMES_TA: ${{ needs.write.outputs.frames_ta }}
+      FRAMES_EN: ${{ needs.write.outputs.frames_en }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: project }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Restore & render shard
+        run: |
+          mkdir -p work && tar -xzf project.tar.gz -C work && cd work
+          npm ci --no-audit --no-fund --loglevel=error
+          npx remotion browser ensure
+          if [ "$LANG_CODE" = "ta" ]; then
+            COMP="ExplainerTa"; TOTAL="$FRAMES_TA"
+          else
+            COMP="ExplainerEn"; TOTAL="$FRAMES_EN"
+          fi
+          START=$(( TOTAL * SHARD / SHARDS ))
+          END=$(( TOTAL * (SHARD + 1) / SHARDS - 1 ))
+          npx remotion render src/index.ts "$COMP" "out/part_${LANG_CODE}_${SHARD}.mp4" --frames="${START}-${END}" --codec h264 --crf 18 --muted --gl swangle --timeout 300000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.lang }}-${{ matrix.shard }}
+          path: work/out/part_${{ matrix.lang }}_${{ matrix.shard }}.mp4
+          retention-days: 2
+
+  verify_and_publish:
+    needs: [write, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TOPIC: ${{ needs.write.outputs.topic }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: runner }
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - name: Install tools & join shards
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.gemini/antigravity-cli"
+          echo '{"modelProvider":"gemini"}' > "$HOME/.gemini/antigravity-cli/settings.json"
+
+          mkdir -p work && tar -xzf artifacts/project/project.tar.gz -C work
+          for L in ta en; do
+            : > "work/out/concat_${L}.txt"
+            for i in $(seq 0 9); do
+              echo "file '$(pwd)/artifacts/part-${L}-${i}/part_${L}_${i}.mp4'" >> "work/out/concat_${L}.txt"
+            done
+            ffmpeg -y -v error -f concat -safe 0 -i "work/out/concat_${L}.txt" -c copy "work/out/raw_${L}.mp4"
+            ffmpeg -y -v error -i "work/out/raw_${L}.mp4" -i "work/audio/mix_${L}.wav" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -movflags +faststart -shortest "work/out/final_${L}.mp4"
+            ffmpeg -y -v error -i "work/out/final_${L}.mp4" -vf "fps=0.18,scale=360:-1,tile=5x2" -frames:v 1 "work/out/sheet_${L}.jpg"
+          done
+
+      - name: Verify Agent QA
+        working-directory: work
+        run: |
+          for L in ta en; do
+            echo "=== Probe final_${L}.mp4 ==="
+            ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,duration -of default=noprint_wrappers=1 "out/final_${L}.mp4"
+            ffmpeg -i "out/final_${L}.mp4" -af volumedetect -f null - 2>&1 | grep -E "mean_volume|max_volume"
+          done
+          agy -p "You are the Verify Agent. Inspect out/sheet_ta.jpg and out/sheet_en.jpg and verify: (1) Tamil video has only Tamil overlays, (2) English video has only English overlays, (3) 3D geometry has no clipping/overlap and clear framing, (4) audio streams are present and loud. Write a concise verdict in out/verify_report.md starting with 'VERDICT: PASS' or 'VERDICT: FAIL' and list any issues." --dangerously-skip-permissions
+          cat out/verify_report.md
+          grep -q "VERDICT: PASS" out/verify_report.md
+
+      - name: Save folder in runner repo & publish release
+        run: |
+          DEST="runner/videos/${JOB}"
+          mkdir -p "$DEST"
+          cp -r work/src work/scripts work/script_ta.txt work/script_en.txt work/out/sheet_ta.jpg work/out/sheet_en.jpg work/out/verify_report.md "$DEST/"
+          cd runner
+          git config user.name "mohamedabubasith"
+          git config user.email "mohamedabu.basith@gmail.com"
+          git add "videos/${JOB}"
+          git commit -m "Add tamil3d video ${JOB}: ${TOPIC}"
+          git push
+          gh release create "tamil3d-${JOB}" \
+            ../work/out/final_ta.mp4 \
+            ../work/out/final_en.mp4 \
+            ../work/out/sheet_ta.jpg \
+            ../work/out/sheet_en.jpg \
+            ../work/out/verify_report.md \
+            --title "tamil3d-${JOB}: ${TOPIC}" \
+            --notes "Generated via Antigravity CLI + Maya 2 Siddhant (Tamil & English). Verified by Verify Agent."

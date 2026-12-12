@@ -18,14 +18,14 @@ own repos at run time.
 | Workflow | What it does | n8n |
 |---|---|---|
 | `.github/workflows/toon.yml` | A ~60 s cartoon video part with the basivo-toons plugin and a free OpenCode model: new series, edit, next part. Rules for its agent: `.github/prompts/toon.md`. | "Toons Studio" (Telegram bot @toon_studio_bot) |
+| `.github/workflows/tamil3d.yml` | Bilingual (Tamil + English) 3D mechanical cutaway Short via Antigravity CLI (`agy`), Maya 2 `Siddhant` voice, sharded render, and Verify Agent. Rules: `.github/prompts/tamil3d.md`. | Manual / `gh workflow run` |
 
 ## Rules for this repo
 
 - It is public. Everything in it, its run logs and its releases can be seen by anyone. Never commit or print
   secrets, tokens, webhook URLs, chat ids or private data. Keep secrets in Actions secrets or n8n.
 - Pass workflow inputs to shell steps through `env:`, never by writing `${{ inputs.x }}` inside a `run:` script.
-- Top level holds only `CLAUDE.md` and `README.md`. Workflows go in `.github/workflows/`, and a flow's agent
-  prompt goes in `.github/prompts/<flow>.md`.
+- Top level holds only `CLAUDE.md`, `README.md`, and `videos/` (archived generated video folders). Workflows go in `.github/workflows/`, and a flow's agent prompt goes in `.github/prompts/<flow>.md`.
 - Each new flow adds a row to the table above and to the README.
 - Use the GitHub account `mohamedabubasith`. The commit author is `mohamedabu.basith@gmail.com`.
 - Free runners are shared by all of the owner's repos (20 jobs at once). A flow that fans out keeps
