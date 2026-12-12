@@ -1,6 +1,7 @@
 name: tamil3d
 # Generates a bilingual (Tamil + English) 3D cutaway mechanical explainer Short using Antigravity CLI (agy),
-# Maya 2 Native voice ("Siddhant" for both Tamil and English), Remotion sharded rendering, and a Verify Agent job.
+# Maya 2 Native ("Siddhant" pulled directly onto CPU runners in a parallel voice job), Remotion sharded render,
+# and a Verify Agent job.
 on:
   workflow_dispatch:
     inputs:
@@ -17,22 +18,19 @@ defaults:
 
 env:
   JOB: ${{ inputs.job }}
-  SHARDS: 10
+  SHARDS: 8
+  MAYA_REV: c6b376868e268551d065c4206193e96257bef4a1
 
 jobs:
   write:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     outputs:
-      frames_ta: ${{ steps.ready.outputs.frames_ta }}
-      frames_en: ${{ steps.ready.outputs.frames_en }}
       topic: ${{ steps.ready.outputs.topic }}
     env:
       TOPIC: ${{ inputs.topic }}
       MODEL: ${{ inputs.model }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      SHORTS_VOICE_SPACE: ${{ secrets.SHORTS_VOICE_SPACE }}
     steps:
       - uses: actions/checkout@v4
         with: { path: runner }
@@ -43,12 +41,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
 
-      - uses: astral-sh/setup-uv@v6
-
       - name: Install system deps and Antigravity CLI
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-noto-core fonts-lohit-taml >/dev/null
-          pip install -q numpy scipy gradio_client edge-tts
+          pip install -q numpy scipy
           curl -fsSL https://antigravity.google/cli/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           mkdir -p "$HOME/.gemini/antigravity-cli"
@@ -79,17 +75,50 @@ jobs:
             }
           }
           EOF
+          cat > tsconfig.json <<'EOF'
+          {
+            "compilerOptions": {
+              "target": "ES2022",
+              "module": "ESNext",
+              "moduleResolution": "Bundler",
+              "jsx": "react-jsx",
+              "strict": true,
+              "skipLibCheck": true,
+              "noEmit": true
+            },
+            "include": ["src/**/*"]
+          }
+          EOF
+          python3 - <<'PY'
+          import json
+          for lang in ("ta", "en"):
+              beats = [{"beat": i+1, "start_s": i*10, "end_s": (i+1)*10-0.5, "start_f": i*300, "end_f": (i+1)*300-15, "text": ""} for i in range(5)]
+              open(f"public/vo/beats_{lang}.json", "w").write(json.dumps({"lang": lang, "voice": "Siddhant", "duration_s": 50.0, "total_frames": 1500, "beats": beats}, indent=2))
+          PY
           npm install --no-audit --no-fund --loglevel=error
           npx remotion browser ensure
           cp ../runner/.github/prompts/tamil3d.md AGENTS.md
 
-      - name: Generate bilingual 3D project via Antigravity CLI
+      - name: Generate scripts & 3D project via Antigravity CLI
         working-directory: work
-        timeout-minutes: 60
+        timeout-minutes: 55
         run: |
           MODEL_FLAG=""
           if [ -n "$MODEL" ]; then MODEL_FLAG="--model $MODEL"; fi
-          agy -p "Read AGENTS.md. Build a complete Tamil + English 3D mechanical cutaway Short for topic: '$TOPIC'. Use voice 'Siddhant' for both Tamil (ta) and English (en) via SHORTS_VOICE_SPACE/HF_TOKEN (fallback edge-tts ta-IN-ValluvarNeural / en-IN-PrabhatNeural). Register compositions ExplainerTa and ExplainerEn in src/Root.tsx (1080x1920, 30fps). Tamil video must have Tamil text+voice; English video must have English text+voice. Render 5 stills each, inspect, run tsc --noEmit, synthesize audio/mix_ta.wav and audio/mix_en.wav, and write out/ready.json." $MODEL_FLAG --dangerously-skip-permissions
+          agy -p "Read AGENTS.md. Build a complete Tamil + English 3D mechanical cutaway Short for topic: '$TOPIC'. First write script_ta.txt and script_en.txt (5 matching paragraphs each), then build src/ with compositions ExplainerTa (Tamil text) and ExplainerEn (English text) in src/Root.tsx driven by public/vo/beats_ta.json and public/vo/beats_en.json (1080x1920, 30fps). Write scripts/mix_audio.py <voice_wav> <beats_json> <out_wav>. Render 5 stills per language, inspect them, run npx tsc --noEmit, and write out/ready.json." $MODEL_FLAG --dangerously-skip-permissions
+
+      - name: Upload scripts early for parallel voice job
+        working-directory: work
+        run: |
+          test -f script_ta.txt && test -f script_en.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scripts-${{ env.JOB }}
+          path: |
+            work/script_ta.txt
+            work/script_en.txt
+          retention-days: 2
 
       - name: Validate & package project
         id: ready
@@ -98,12 +127,8 @@ jobs:
           test -f out/ready.json || { echo "Missing out/ready.json"; exit 1; }
           npx tsc --noEmit
           python3 - >> "$GITHUB_OUTPUT" <<'EOF'
-          import json, os
+          import json
           r = json.load(open("out/ready.json"))
-          assert int(r["frames_ta"]) > 0 and int(r["frames_en"]) > 0
-          assert os.path.exists("audio/mix_ta.wav") and os.path.exists("audio/mix_en.wav")
-          print(f"frames_ta={int(r['frames_ta'])}")
-          print(f"frames_en={int(r['frames_en'])}")
           print(f"topic={r.get('topic', 'explainer')}")
           EOF
           tar --exclude=node_modules --exclude='out/*.mp4' -czf ../project.tar.gz .
@@ -111,36 +136,104 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: project, path: project.tar.gz, retention-days: 3 }
 
+  voice:
+    # Pulls Maya 2 Native directly on CPU runners in parallel with `write`, then synthesizes Siddhant (ta & en)
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [ta, en]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LANG_CODE: ${{ matrix.lang }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: runner }
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Cache Maya 2 model (5 GB, downloaded once)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: maya2-native-model-v1
+
+      - name: Cache Maya 2 engine code
+        uses: actions/cache@v4
+        with:
+          path: ~/maya
+          key: maya2-engine-${{ env.MAYA_REV }}
+
+      - name: Setup Maya 2 CPU environment
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          [ -d ~/maya/maya3 ] || { git clone -q https://github.com/MayaResearch/maya2-native ~/maya && git -C ~/maya checkout -q "$MAYA_REV"; }
+          uv venv -q --python 3.12 ~/maya-env
+          uv pip install -q --python ~/maya-env "torch==2.8.0" "torchaudio==2.8.0" --index-url https://download.pytorch.org/whl/cpu
+          uv pip install -q --python ~/maya-env "transformers==5.6.2" "tokenizers>=0.22,<0.23" numpy scipy soundfile "huggingface_hub>=1.0" safetensors pyyaml
+
+      - name: Wait for scripts from write job
+        run: |
+          for i in $(seq 1 360); do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=scripts-$JOB" -q '.total_count' | grep -qx 1; then
+              gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "scripts-$JOB" -D scripts_in && break
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" -q '.jobs[] | select(.name == "write") | .conclusion' | grep -qE 'failure|cancelled'; then
+              echo "write job failed"; exit 1
+            fi
+            sleep 5
+          done
+          test -f "scripts_in/script_${LANG_CODE}.txt"
+
+      - name: Synthesize Siddhant voice
+        run: |
+          mkdir -p vo_out
+          ~/maya-env/bin/python -I runner/scripts/maya_voice.py \
+            "scripts_in/script_${LANG_CODE}.txt" \
+            "$LANG_CODE" \
+            "Siddhant" \
+            "$HOME/maya" \
+            "vo_out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-${{ matrix.lang }}
+          path: |
+            vo_out/voice_${{ matrix.lang }}.wav
+            vo_out/beats_${{ matrix.lang }}.json
+          retention-days: 2
+
   render:
-    needs: write
+    needs: [write, voice]
     strategy:
       fail-fast: false
       max-parallel: 10
       matrix:
         lang: [ta, en]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       LANG_CODE: ${{ matrix.lang }}
       SHARD: ${{ matrix.shard }}
-      FRAMES_TA: ${{ needs.write.outputs.frames_ta }}
-      FRAMES_EN: ${{ needs.write.outputs.frames_en }}
     steps:
       - uses: actions/download-artifact@v4
         with: { name: project }
+      - uses: actions/download-artifact@v4
+        with: { name: "voice-${{ matrix.lang }}", path: vo_in }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Restore & render shard
         run: |
           mkdir -p work && tar -xzf project.tar.gz -C work && cd work
+          cp "../vo_in/beats_${LANG_CODE}.json" "public/vo/beats_${LANG_CODE}.json"
+          cp "../vo_in/voice_${LANG_CODE}.wav" "public/vo/voice_${LANG_CODE}.wav"
           npm ci --no-audit --no-fund --loglevel=error
           npx remotion browser ensure
-          if [ "$LANG_CODE" = "ta" ]; then
-            COMP="ExplainerTa"; TOTAL="$FRAMES_TA"
-          else
-            COMP="ExplainerEn"; TOTAL="$FRAMES_EN"
-          fi
+          if [ "$LANG_CODE" = "ta" ]; then COMP="ExplainerTa"; else COMP="ExplainerEn"; fi
+          TOTAL=$(node -e "console.log(JSON.parse(require('fs').readFileSync('public/vo/beats_${LANG_CODE}.json','utf8')).total_frames)")
           START=$(( TOTAL * SHARD / SHARDS ))
           END=$(( TOTAL * (SHARD + 1) / SHARDS - 1 ))
           npx remotion render src/index.ts "$COMP" "out/part_${LANG_CODE}_${SHARD}.mp4" --frames="${START}-${END}" --codec h264 --crf 18 --muted --gl swangle --timeout 300000
@@ -151,7 +244,7 @@ jobs:
           retention-days: 2
 
   verify_and_publish:
-    needs: [write, render]
+    needs: [write, voice, render]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -166,9 +259,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
 
-      - name: Install tools & join shards
+      - name: Install tools, mix audio, & join shards
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          pip install -q numpy scipy
           curl -fsSL https://antigravity.google/cli/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           mkdir -p "$HOME/.gemini/antigravity-cli"
@@ -176,8 +270,11 @@ jobs:
 
           mkdir -p work && tar -xzf artifacts/project/project.tar.gz -C work
           for L in ta en; do
+            cp "artifacts/voice-${L}/voice_${L}.wav" "work/public/vo/voice_${L}.wav"
+            cp "artifacts/voice-${L}/beats_${L}.json" "work/public/vo/beats_${L}.json"
+            python3 "work/scripts/mix_audio.py" "work/public/vo/voice_${L}.wav" "work/public/vo/beats_${L}.json" "work/audio/mix_${L}.wav"
             : > "work/out/concat_${L}.txt"
-            for i in $(seq 0 9); do
+            for i in $(seq 0 7); do
               echo "file '$(pwd)/artifacts/part-${L}-${i}/part_${L}_${i}.mp4'" >> "work/out/concat_${L}.txt"
             done
             ffmpeg -y -v error -f concat -safe 0 -i "work/out/concat_${L}.txt" -c copy "work/out/raw_${L}.mp4"
@@ -207,6 +304,7 @@ jobs:
           git config user.email "mohamedabu.basith@gmail.com"
           git add "videos/${JOB}"
           git commit -m "Add tamil3d video ${JOB}: ${TOPIC}"
+          git pull --rebase origin main
           git push
           gh release create "tamil3d-${JOB}" \
             ../work/out/final_ta.mp4 \
